@@ -1,0 +1,3 @@
+fastapi
+pymupdf
+scikit-learn
