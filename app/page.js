@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { upload } from "@vercel/blob/client";
 
+const MAX_DOCS = 5;
+
 async function post(path, body) {
   const res = await fetch(path, {
     method: "POST",
@@ -13,8 +15,34 @@ async function post(path, body) {
   return data;
 }
 
+async function readFile(file, setStatus) {
+  if (/\.(png|jpe?g)$/i.test(file.name)) {
+    setStatus(`Reading text in ${file.name}`);
+    const { createWorker } = await import("tesseract.js");
+    const worker = await createWorker("eng");
+    try {
+      const { data } = await worker.recognize(file);
+      return await post("/api/py/text", { text: data.text });
+    } finally {
+      await worker.terminate();
+    }
+  }
+  setStatus(`Uploading ${file.name}`);
+  const { url } = await upload(file.name, file, {
+    access: "public",
+    handleUploadUrl: "/api/blob",
+    contentType: /\.pdf$/i.test(file.name) ? "application/pdf" : "text/plain",
+  });
+  try {
+    setStatus(`Analysing ${file.name}`);
+    return await post("/api/py/process", { url, name: file.name });
+  } finally {
+    fetch("/api/blob", { method: "DELETE", body: JSON.stringify({ url }) });
+  }
+}
+
 export default function Home() {
-  const [doc, setDoc] = useState(null);
+  const [docs, setDocs] = useState([]);
   const [chat, setChat] = useState([]);
   const [question, setQuestion] = useState("");
   const [status, setStatus] = useState("");
@@ -22,40 +50,35 @@ export default function Home() {
   const busy = status !== "";
 
   async function pick(e) {
-    const file = e.target.files[0];
+    const files = [...e.target.files];
     e.target.value = "";
-    if (!file) return;
     setError("");
-    if (!/\.(pdf|txt)$/i.test(file.name)) return setError("Upload a PDF or TXT file.");
-    if (file.size > 5 * 1024 * 1024) return setError("The file is larger than 5 MB.");
-    let url;
-    try {
-      setStatus("Uploading");
-      ({ url } = await upload(file.name, file, {
-        access: "public",
-        handleUploadUrl: "/api/blob",
-        contentType: /\.pdf$/i.test(file.name) ? "application/pdf" : "text/plain",
-      }));
-      setStatus("Reading the document");
-      const data = await post("/api/py/process", { url, name: file.name });
-      setDoc({ ...data, name: file.name });
-      setChat([]);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      if (url) fetch("/api/blob", { method: "DELETE", body: JSON.stringify({ url }) });
-      setStatus("");
+    let count = docs.length;
+    const problems = [];
+    for (const file of files) {
+      try {
+        if (count >= MAX_DOCS) throw new Error(`Limit of ${MAX_DOCS} files.`);
+        if (!/\.(pdf|txt|png|jpe?g)$/i.test(file.name)) throw new Error("Use PDF, TXT, PNG or JPG.");
+        if (file.size > 5 * 1024 * 1024) throw new Error("Larger than 5 MB.");
+        const data = await readFile(file, setStatus);
+        const id = crypto.randomUUID();
+        setDocs((d) => [...d, { ...data, id, name: file.name }]);
+        count++;
+      } catch (err) {
+        problems.push(`${file.name}: ${err.message}`);
+      }
     }
+    setError(problems.join(" "));
+    setStatus("");
   }
 
-  async function ask(e) {
-    e.preventDefault();
-    const q = question.trim();
-    if (!q || !doc || busy) return;
+  async function ask(q) {
+    if (!q.trim() || !docs.length || busy) return;
     setError("");
-    setStatus("Searching the document");
+    setStatus("Searching your files");
     try {
-      const data = await post("/api/py/ask", { question: q, sections: doc.sections });
+      const sections = docs.flatMap((d) => d.sections.map((s) => ({ ...s, doc: d.name })));
+      const data = await post("/api/py/ask", { question: q, sections });
       setChat((c) => [...c, { q, ...data }]);
       setQuestion("");
     } catch (err) {
@@ -70,40 +93,40 @@ export default function Home() {
       <aside>
         <h1>Document Assistant</h1>
         <label className="drop">
-          {doc ? "Replace document" : "Choose a document"}
-          <small>PDF or TXT, up to 5 MB and 30 pages</small>
-          <input type="file" accept=".pdf,.txt" onChange={pick} disabled={busy} />
+          Add files
+          <small>PDF, TXT, PNG or JPG. Up to {MAX_DOCS} files, 5 MB each.</small>
+          <input type="file" multiple accept=".pdf,.txt,.png,.jpg,.jpeg" onChange={pick} disabled={busy} />
         </label>
-        {doc && (
-          <>
-            <h2>{doc.name}</h2>
-            <p>Ready to answer questions.</p>
-            <h3>Summary</h3>
-            <ul>{doc.summary.map((s, i) => <li key={i}>{s}</li>)}</ul>
-            <h3>Keywords</h3>
-            <p>{doc.keywords.join(", ")}</p>
-            <details><summary>Text preview</summary><p>{doc.preview}</p></details>
-          </>
-        )}
+        {docs.map((d) => (
+          <div className="card" key={d.id}>
+            <h2>{d.name}</h2>
+            <div className="chips">{d.keywords.map((k) => <button key={k} onClick={() => ask(`What does it say about ${k}?`)}>{k}</button>)}</div>
+            <details><summary>Summary</summary><ul>{d.summary.map((s, i) => <li key={i}>{s}</li>)}</ul></details>
+            <details><summary>Text preview</summary><p>{d.preview}</p></details>
+            <button onClick={() => setDocs((all) => all.filter((x) => x.id !== d.id))} disabled={busy}>Remove</button>
+          </div>
+        ))}
       </aside>
       <section>
         <header>
-          <h2>Questions</h2>
+          <h2>Chat</h2>
           <button onClick={() => setChat([])} disabled={!chat.length || busy}>Clear chat</button>
         </header>
         <div className="log" aria-live="polite">
-          {!chat.length && <p>{doc ? "Ask something, such as “What is this document about?”" : "Upload a document to start asking questions."}</p>}
+          {!chat.length && <p className="empty">{docs.length ? "Ask a question or pick a keyword." : "Add a file to start."}</p>}
+          {!chat.length && docs.length > 0 && (
+            <div className="chips">
+              {["What is this document about?", "What are the main points?", "Who are the people mentioned?"].map((q) => <button key={q} onClick={() => ask(q)}>{q}</button>)}
+            </div>
+          )}
           {chat.map((m, i) => (
             <article key={i}>
               <p className="q">{m.q}</p>
-              <p>{m.answer}</p>
+              <p className="a">{m.answer}</p>
               {m.sources.map((s, j) => (
                 <details key={j}>
-                  <summary>
-                    Source {j + 1}{s.page ? `, page ${s.page}` : ""}{s.score ? `, similarity ${s.score}` : ""}
-                  </summary>
+                  <summary>{s.doc}{s.page ? `, page ${s.page}` : ""}{s.score ? `, similarity ${s.score}` : ""}</summary>
                   <blockquote><mark>{s.text}</mark></blockquote>
-                  <p>Full paragraph: {s.paragraph}</p>
                 </details>
               ))}
             </article>
@@ -111,9 +134,9 @@ export default function Home() {
         </div>
         {status && <p role="status">{status}…</p>}
         {error && <p role="alert">{error}</p>}
-        <form onSubmit={ask}>
-          <input aria-label="Your question" placeholder="Ask about the document" value={question} onChange={(e) => setQuestion(e.target.value)} disabled={!doc} />
-          <button disabled={!doc || busy || !question.trim()}>Ask</button>
+        <form onSubmit={(e) => { e.preventDefault(); ask(question); }}>
+          <input aria-label="Your question" placeholder="Ask about your files" value={question} onChange={(e) => setQuestion(e.target.value)} disabled={!docs.length} />
+          <button className="send" disabled={!docs.length || busy || !question.trim()}>Ask</button>
         </form>
       </section>
     </main>
