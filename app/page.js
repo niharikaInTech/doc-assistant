@@ -41,6 +41,18 @@ async function readFile(file, setStatus) {
   }
 }
 
+function Art() {
+  return (
+    <svg className="art" viewBox="0 0 240 160" aria-hidden="true">
+      <circle cx="120" cy="80" r="74" fill="#e8e7ff" />
+      <rect x="60" y="30" width="80" height="104" rx="10" fill="#fff" stroke="#4f52d9" strokeWidth="3" />
+      <path d="M74 54h52M74 70h52M74 86h34" stroke="#b9bbf5" strokeWidth="6" strokeLinecap="round" />
+      <path d="M122 76h66a10 10 0 0 1 10 10v26a10 10 0 0 1-10 10h-42l-18 14v-14h-6a10 10 0 0 1-10-10V86a10 10 0 0 1 10-10z" fill="#4f52d9" />
+      <path d="M134 99h.1M155 99h.1M176 99h.1" stroke="#fff" strokeWidth="9" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export default function Home() {
   const [docs, setDocs] = useState([]);
   const [chat, setChat] = useState([]);
@@ -62,7 +74,8 @@ export default function Home() {
         if (file.size > 5 * 1024 * 1024) throw new Error("Larger than 5 MB.");
         const data = await readFile(file, setStatus);
         const id = crypto.randomUUID();
-        setDocs((d) => [...d, { ...data, id, name: file.name }]);
+        const thumb = file.type.startsWith("image/") ? URL.createObjectURL(file) : null;
+        setDocs((d) => [...d, { ...data, id, name: file.name, thumb }]);
         count++;
       } catch (err) {
         problems.push(`${file.name}: ${err.message}`);
@@ -99,7 +112,8 @@ export default function Home() {
         </label>
         {docs.map((d) => (
           <div className="card" key={d.id}>
-            <h2>{d.name}</h2>
+            <h2>{d.thumb ? "🖼️" : "📄"} {d.name}</h2>
+            {d.thumb && <img className="thumb" src={d.thumb} alt={`Uploaded ${d.name}`} />}
             <div className="chips">{d.keywords.map((k) => <button key={k} onClick={() => ask(`What does it say about ${k}?`)}>{k}</button>)}</div>
             <details><summary>Summary</summary><ul>{d.summary.map((s, i) => <li key={i}>{s}</li>)}</ul></details>
             <details><summary>Text preview</summary><p>{d.preview}</p></details>
@@ -113,6 +127,7 @@ export default function Home() {
           <button onClick={() => setChat([])} disabled={!chat.length || busy}>Clear chat</button>
         </header>
         <div className="log" aria-live="polite">
+          {!chat.length && <Art />}
           {!chat.length && <p className="empty">{docs.length ? "Ask a question or pick a keyword." : "Add a file to start."}</p>}
           {!chat.length && docs.length > 0 && (
             <div className="chips">

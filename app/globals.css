@@ -31,3 +31,12 @@ form input { flex: 1; min-width: 0; }
   main { display: block; height: auto; }
   section { margin-top: 16px; min-height: 70dvh; }
 }
+body { background: linear-gradient(135deg, #e9e7ff, #e3f4ff 50%, #fff0f6) fixed; }
+h1 { background: linear-gradient(90deg, #4f52d9, #c2418f); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.drop { background: #ffffffb3; text-align: center; }
+.drop:hover { background: #fff; }
+.q, .send { background: linear-gradient(135deg, #4f52d9, #8b45c9); }
+.art { display: block; width: min(260px, 70%); margin: 24px auto 0; flex: none; }
+.empty { text-align: center; }
+.log > .chips { justify-content: center; }
+.thumb { display: block; width: 100%; max-height: 160px; object-fit: cover; border-radius: 10px; margin-bottom: 8px; }
